@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars and replace these values for your account.
+aws_region             = "ap-south-1"
+project_name           = "jenkins-two-agent-lab"
+vpc_cidr               = "10.0.0.0/16"
+public_subnet_cidr     = "10.0.1.0/24"
+availability_zone      = "ap-south-1a"
+admin_cidr             = "203.0.113.10/32" # Replace with your current public IPv4 address.
+key_pair_name          = "my-existing-mumbai-key" # Existing EC2 key-pair name in ap-south-1.
+master_instance_type   = "t3.small"
+build_agent_instance_type = "t3.small"
+deploy_agent_instance_type = "t3.small"
+master_volume_size     = 20
+build_agent_volume_size = 16
+deploy_agent_volume_size = 16

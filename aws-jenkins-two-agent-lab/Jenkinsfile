@@ -1,0 +1,155 @@
+pipeline {
+    agent none
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    stages {
+        stage('Build on build-agent') {
+            agent { label 'build-agent' }
+            stages {
+                stage('Source Preparation') {
+                    steps {
+                        echo 'Preparing the self-contained sample application on the build agent.'
+                        sh 'echo "HOSTNAME=$(hostname)"; cat /etc/os-release | head -n 3; echo "WORKSPACE=$PWD"'
+                        sh 'mkdir -p test'
+                        writeFile file: 'package.json', text: '''{
+  "name": "jenkins-two-agent-sample",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dependency-free Node.js application for a Jenkins two-agent lab",
+  "main": "app.js",
+  "scripts": {
+    "build": "node app.js --build",
+    "test": "node --test",
+    "smoke": "node app.js --health-check"
+  }
+}
+'''
+                        writeFile file: 'app.js', text: '''const fs = require('node:fs');
+const path = require('node:path');
+
+function health() {
+  return { status: 'ok', service: 'jenkins-two-agent-sample' };
+}
+
+function build() {
+  const out = path.join(__dirname, 'dist');
+  fs.mkdirSync(out, { recursive: true });
+  fs.copyFileSync(__filename, path.join(out, 'app.js'));
+  fs.copyFileSync(path.join(__dirname, 'package.json'), path.join(out, 'package.json'));
+  console.log(`Build output created at ${out}`);
+}
+
+if (require.main === module) {
+  if (process.argv.includes('--build')) build();
+  else if (process.argv.includes('--health-check')) {
+    const result = health();
+    console.log(JSON.stringify(result));
+    if (result.status !== 'ok') process.exitCode = 1;
+  } else {
+    console.log('Sample application. Use --build or --health-check.');
+  }
+}
+
+module.exports = { health };
+'''
+                        writeFile file: 'test/app.test.js', text: '''const test = require('node:test');
+const assert = require('node:assert/strict');
+const { health } = require('../app');
+
+test('health reports the service as ready', () => {
+  assert.deepEqual(health(), {
+    status: 'ok',
+    service: 'jenkins-two-agent-sample'
+  });
+});
+'''
+                        sh 'test -s package.json && test -s app.js && test -s test/app.test.js'
+                    }
+                }
+
+                stage('Dependency Installation') {
+                    steps {
+                        echo 'Checking Node.js and npm; this application has no third-party dependencies.'
+                        sh 'node --version; npm --version; npm install --ignore-scripts --no-audit --no-fund'
+                    }
+                }
+
+                stage('Build') {
+                    steps {
+                        echo 'Building the application on build-agent.'
+                        sh 'npm run build && test -s dist/app.js && test -s dist/package.json'
+                    }
+                }
+
+                stage('Unit Testing') {
+                    steps {
+                        echo 'Running Node.js built-in unit tests on build-agent.'
+                        sh 'npm test'
+                    }
+                }
+
+                stage('Package') {
+                    steps {
+                        echo 'Creating and stashing the application artifact from build-agent.'
+                        sh 'tar -czf application.tar.gz package.json app.js dist test'
+                        sh 'test -s application.tar.gz && tar -tzf application.tar.gz'
+                        stash name: 'application-artifact', includes: 'application.tar.gz', useDefaultExcludes: false
+                    }
+                }
+            }
+        }
+
+        stage('Deploy on deploy-agent') {
+            agent { label 'deploy-agent' }
+            stages {
+                stage('Artifact Retrieval') {
+                    steps {
+                        echo 'Retrieving the build-agent artifact on deploy-agent.'
+                        sh 'echo "HOSTNAME=$(hostname)"; cat /etc/os-release | head -n 3; echo "WORKSPACE=$PWD"'
+                        unstash 'application-artifact'
+                        sh 'test -s application.tar.gz && tar -tzf application.tar.gz'
+                    }
+                }
+
+                stage('Deployment Simulation') {
+                    steps {
+                        echo 'Extracting the artifact to a local deployment directory; no public website is created.'
+                        sh 'mkdir -p deployment/current && tar -xzf application.tar.gz -C deployment/current'
+                        sh 'test -s deployment/current/dist/app.js'
+                    }
+                }
+
+                stage('Smoke Testing') {
+                    steps {
+                        echo 'Running the deployed application health check on deploy-agent.'
+                        sh 'node deployment/current/dist/app.js --health-check'
+                    }
+                }
+
+                stage('Deployment Verification') {
+                    steps {
+                        echo 'Verifying files deployed on deploy-agent.'
+                        sh 'echo "HOSTNAME=$(hostname)"; cat /etc/os-release | head -n 3; echo "DEPLOYMENT_DIR=$PWD/deployment/current"; find deployment/current -maxdepth 3 -type f -print; test -s deployment/current/package.json && test -s deployment/current/dist/app.js'
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'CI/CD lab pipeline succeeded: build and deployment ran on their labeled agents.'
+        }
+        failure {
+            echo 'CI/CD lab pipeline failed. Review the first failing stage and its agent console output.'
+        }
+        always {
+            echo 'Pipeline run finished.'
+        }
+    }
+}

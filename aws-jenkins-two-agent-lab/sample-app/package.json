@@ -1,0 +1,12 @@
+{
+  "name": "jenkins-two-agent-sample",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dependency-free Node.js application for a Jenkins two-agent lab",
+  "main": "app.js",
+  "scripts": {
+    "build": "node app.js --build",
+    "test": "node --test",
+    "smoke": "node app.js --health-check"
+  }
+}
